@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chart Studio</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: linear-gradient(135deg, #0f172a, #1e3a8a); min-height: 100vh; color: white; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .header { margin-bottom: 30px; }
+        .header h1 { font-size: 2.5rem; margin-bottom: 10px; }
+        .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+        .card { background: rgba(30, 41, 59, 0.8); border: 1px solid #334155; border-radius: 10px; padding: 20px; }
+        .chart-display { background: white; border-radius: 8px; padding: 15px; }
+        canvas { max-width: 100%; }
+        .section-label { font-weight: bold; margin-bottom: 10px; font-size: 14px; }
+        .input-group { margin-bottom: 15px; }
+        .input-group label { display: block; margin-bottom: 5px; font-size: 12px; color: #ccc; }
+        input, select { padding: 8px; background: #0f172a; border: 1px solid #334155; color: white; border-radius: 5px; }
+        input[type="text"], input[type="number"], select { width: 100%; }
+        input:focus, select:focus { outline: none; border-color: #3b82f6; }
+        button { background: #3b82f6; color: white; padding: 10px 15px; border: none; border-radius: 5px; cursor: pointer; }
+        button:hover { background: #2563eb; }
+        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .checkbox-item { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 8px; background: rgba(0,0,0,0.2); border-radius: 5px; }
+        .checkbox-item input { width: auto; }
+        .checkbox-item label { margin: 0; flex: 1; }
+        .color-picker { width: 40px; height: 40px; border: none; border-radius: 5px; cursor: pointer; }
+        .radio-item { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+        .radio-item input { width: auto; }
+        @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+        .hidden { display: none !important; }
+        .step-landing { text-align: center; padding: 60px 20px; }
+        .drop-zone { border: 3px dashed #334155; border-radius: 12px; padding: 60px 40px; margin: 30px auto; max-width: 500px; cursor: pointer; transition: border-color 0.2s; }
+        .drop-zone:hover, .drop-zone.dragover { border-color: #3b82f6; }
+        .drop-zone p { margin-bottom: 20px; font-size: 1.1rem; color: #94a3b8; }
+        .data-table-wrap { overflow-x: auto; margin: 15px 0; max-height: 300px; overflow-y: auto; }
+        .data-table { width: 100%; border-collapse: collapse; background: #0f172a; color: white; font-size: 13px; }
+        .data-table th, .data-table td { border: 1px solid #334155; padding: 8px; }
+        .data-table th { background: #1e3a8a; font-weight: bold; }
+        .data-table td input { width: 100%; min-width: 60px; padding: 4px; }
+        .chart-type-tabs { display: flex; gap: 10px; margin-bottom: 15px; }
+        .chart-type-tabs button { flex: 1; }
+        .chart-type-tabs button.active { background: #2563eb; }
+        .category-colors { max-height: 200px; overflow-y: auto; }
+        .paste-area { width: 100%; max-width: 500px; margin: 0 auto; display: block; padding: 12px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; color: white; font-family: inherit; font-size: 13px; resize: vertical; }
+        .paste-area::placeholder { color: #64748b; }
+        .paste-area:focus { outline: none; border-color: #3b82f6; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Chart Studio</h1>
+            <p id="headerSubtitle">Create charts from Excel data</p>
+        </div>
+
+        <!-- Step 1: File Upload Landing -->
+        <div id="stepLanding" class="card step-landing">
+            <h2 style="margin-bottom: 15px;">Upload your data file</h2>
+            <p style="color: #94a3b8; margin-bottom: 20px;">Excel (.xlsx, .xls) or CSV format</p>
+            <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+                <p>Click to choose file or drag and drop</p>
+                <button type="button">Choose File</button>
+            </div>
+            <input type="file" id="fileInput" class="hidden" accept=".xlsx,.xls,.csv" onchange="handleFileUpload(event)">
+            <div class="input-group" style="max-width: 200px; margin: 20px auto 0;">
+                <label>Header row (if file has metadata above data)</label>
+                <input type="number" id="headerRowInput" value="1" min="1" title="Set to 10 for CLARIOstar/BMG exports">
+            </div>
+            <p style="margin: 30px 0 10px; color: #94a3b8;">Or paste from Excel</p>
+            <textarea id="pasteArea" class="paste-area" placeholder="Copy cells in Excel, then paste here (Ctrl+V). First row = headers, tab-separated columns." rows="6"></textarea>
+            <button type="button" onclick="handlePasteFromExcel()" style="margin-top: 10px;">Use pasted data</button>
+        </div>
+
+        <!-- Step 2 & 3: Data + Chart (shown after file load) -->
+        <div id="stepWorkspace" class="hidden">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <button type="button" onclick="resetToUpload()" style="width: auto; padding: 8px 16px;">Change File</button>
+            </div>
+            <div class="grid">
+                <div>
+                    <!-- Data Preview + Chart -->
+                    <div class="card">
+                        <div class="section-label">Data Preview (edit cells, then chart updates)</div>
+                        <div class="data-table-wrap">
+                            <table class="data-table" id="dataTable"></table>
+                        </div>
+                    </div>
+                    <div class="card" style="margin-top: 20px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 15px;">
+                            <h2 id="chartTitle" style="margin: 0; font-size: 1.2rem;">Chart</h2>
+                            <div style="display: flex; gap: 10px;">
+                                <button id="exportBtn" onclick="downloadChart()" style="width: 100px;">Export / Download</button>
+                            </div>
+                        </div>
+                        <div class="chart-display">
+                            <canvas id="chartCanvas" width="800" height="400"></canvas>
+                        </div>
+                    </div>
+                </div>
+                <div>
+                    <div class="card">
+                        <div class="section-label">Chart Type</div>
+                        <div class="chart-type-tabs">
+                            <button type="button" id="chartTypeBar" onclick="setChartType('bar')" class="active">Bar</button>
+                            <button type="button" id="chartTypePie" onclick="setChartType('pie')">Pie</button>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="input-group">
+                            <label>Chart Title</label>
+                            <input type="text" id="titleInput" value="Chart" onchange="updateChart()">
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="input-group">
+                            <label>Category Column (x-axis labels)</label>
+                            <select id="xAxisSelect" onchange="updateChart()"></select>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="section-label">Data Series (values)</div>
+                        <div id="seriesContainer"></div>
+                    </div>
+                    <div class="card">
+                        <div class="section-label">Bar / Slice Colors (per category)</div>
+                        <div id="categoryColorsContainer" class="category-colors"></div>
+                    </div>
+                    <div class="card">
+                        <div class="section-label">Display Options</div>
+                        <div class="checkbox-item">
+                            <input type="checkbox" id="showGrid" checked onchange="updateChart()">
+                            <label for="showGrid">Show Grid (Bar only)</label>
+                        </div>
+                        <div class="checkbox-item">
+                            <input type="checkbox" id="showLegend" checked onchange="updateChart()">
+                            <label for="showLegend">Show Legend</label>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="section-label">Export Format</div>
+                        <div class="radio-item">
+                            <input type="radio" name="format" value="png" id="fmtPng" checked>
+                            <label for="fmtPng">PNG Image</label>
+                        </div>
+                        <div class="radio-item">
+                            <input type="radio" name="format" value="pdf" id="fmtPdf">
+                            <label for="fmtPdf">PDF Document</label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+var data = {
+    data: [],
+    xkey: "",
+    bars: [],
+    categoryColors: {},
+    chartType: "bar"
+};
+
+var colors = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899"];
+
+function parseNum(val) {
+    if (typeof val === "number" && !isNaN(val)) return val;
+    if (typeof val === "string") { var n = parseFloat(val); if (!isNaN(n)) return n; }
+    return null;
+}
+function isNumericCol(json, key) {
+    for (var r = 0; r < Math.min(5, json.length); r++) {
+        var v = parseNum(json[r][key]);
+        if (v !== null) return true;
+    }
+    return false;
+}
+
+function showLanding() {
+    document.getElementById("stepLanding").classList.remove("hidden");
+    document.getElementById("stepWorkspace").classList.add("hidden");
+}
+function showWorkspace() {
+    document.getElementById("stepLanding").classList.add("hidden");
+    document.getElementById("stepWorkspace").classList.remove("hidden");
+}
+
+function resetToUpload() {
+    showLanding();
+    document.getElementById("fileInput").value = "";
+}
+
+function initDropZone() {
+    var dz = document.getElementById("dropZone");
+    ["dragenter", "dragover", "dragleave", "drop"].forEach(function(ev) {
+        dz.addEventListener(ev, function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (ev === "dragover" || ev === "dragenter") dz.classList.add("dragover");
+            else dz.classList.remove("dragover");
+            if (ev === "drop") {
+                var files = e.dataTransfer.files;
+                if (files.length) {
+                    var input = document.getElementById("fileInput");
+                    input.files = files;
+                    handleFileUpload({ target: input });
+                }
+            }
+        });
+    });
+}
+
+function handleFileUpload(e) {
+    var file = e.target.files[0];
+    if (!file) return;
+    var headerRow = Math.max(1, parseInt(document.getElementById("headerRowInput").value || "1", 10));
+    var reader = new FileReader();
+    reader.onload = function(evt) {
+        try {
+            var wb = XLSX.read(evt.target.result, {type: "binary"});
+            var ws = wb.Sheets[wb.SheetNames[0]];
+            var arr = XLSX.utils.sheet_to_json(ws, {header: 1, defval: ""});
+            var hr = Math.max(0, headerRow - 1);
+            if (arr.length <= hr) {
+                alert("File has fewer rows than header row. Try a lower header row number.");
+                return;
+            }
+            var header = arr[hr];
+            var dataRows = arr.slice(hr + 1);
+            var json = [];
+            for (var r = 0; r < dataRows.length; r++) {
+                var row = dataRows[r];
+                var obj = {};
+                for (var c = 0; c < header.length; c++) {
+                    var key = (header[c] && String(header[c]).trim()) || ("Col" + (c + 1));
+                    var val = row[c];
+                    var num = parseNum(val);
+                    obj[key] = num !== null ? num : (val != null ? val : "");
+                }
+                json.push(obj);
+            }
+            if (json.length > 0) {
+                applyLoadedData(json);
+            } else {
+                alert("No data rows found. Check header row number.");
+            }
+        } catch (err) {
+            alert("Error reading file: " + err.message);
+        }
+    };
+    reader.readAsBinaryString(file);
+}
+
+function applyLoadedData(json) {
+    data.data = json;
+    var keys = Object.keys(json[0]);
+    data.xkey = keys[0];
+    var nums = [];
+    for (var i = 0; i < keys.length; i++) {
+        if (keys[i] !== data.xkey && isNumericCol(json, keys[i])) nums.push(keys[i]);
+    }
+    data.bars = nums.length > 0 ? nums : keys.slice(1);
+    data.categoryColors = {};
+    var cats = getCategories();
+    for (var j = 0; j < cats.length; j++) {
+        data.categoryColors[cats[j]] = colors[j % colors.length];
+    }
+    showWorkspace();
+    renderDataTable();
+    setupUI();
+    drawChart();
+}
+
+function handlePasteFromExcel() {
+    var raw = document.getElementById("pasteArea").value.trim();
+    if (!raw) {
+        alert("Paste your Excel data first (copy cells in Excel, then Ctrl+V in the box above).");
+        return;
+    }
+    var lines = raw.split(/\r?\n/).filter(function(l) { return l.length > 0; });
+    if (lines.length < 2) {
+        alert("Need at least a header row and one data row. First row = column names, then one row per chart item.");
+        return;
+    }
+    var header = lines[0].split("\t");
+    var json = [];
+    for (var r = 1; r < lines.length; r++) {
+        var cells = lines[r].split("\t");
+        var obj = {};
+        for (var c = 0; c < header.length; c++) {
+            var key = (header[c] && String(header[c]).trim()) || ("Col" + (c + 1));
+            var val = cells[c] != null ? String(cells[c]).trim() : "";
+            var num = parseNum(val);
+            obj[key] = num !== null ? num : val;
+        }
+        json.push(obj);
+    }
+    if (json.length > 0) {
+        applyLoadedData(json);
+        document.getElementById("pasteArea").value = "";
+    }
+}
+
+function getCategories() {
+    var rows = data.data;
+    var xkey = data.xkey;
+    var set = {};
+    for (var i = 0; i < rows.length; i++) {
+        var v = rows[i][xkey];
+        if (v != null && v !== "") set[String(v)] = true;
+    }
+    return Object.keys(set);
+}
+
+function renderDataTable() {
+    var tbl = document.getElementById("dataTable");
+    tbl.innerHTML = "";
+    var keys = Object.keys(data.data[0]);
+    var tr = document.createElement("tr");
+    for (var c = 0; c < keys.length; c++) {
+        var th = document.createElement("th");
+        th.textContent = keys[c];
+        tr.appendChild(th);
+    }
+    tbl.appendChild(tr);
+    for (var r = 0; r < data.data.length; r++) {
+        var row = data.data[r];
+        var tr2 = document.createElement("tr");
+        for (var c = 0; c < keys.length; c++) {
+            var td = document.createElement("td");
+            var inp = document.createElement("input");
+            inp.type = "text";
+            inp.value = row[keys[c]] != null ? String(row[keys[c]]) : "";
+            inp.dataset.row = r;
+            inp.dataset.col = keys[c];
+            inp.onblur = function() {
+                var rowIdx = parseInt(this.dataset.row, 10);
+                var col = this.dataset.col;
+                var val = this.value;
+                var num = parseNum(val);
+                data.data[rowIdx][col] = num !== null ? num : val;
+                updateCategoryColors();
+                drawChart();
+            };
+            td.appendChild(inp);
+            tr2.appendChild(td);
+        }
+        tbl.appendChild(tr2);
+    }
+}
+
+function updateCategoryColors() {
+    var cats = getCategories();
+    var cc = data.categoryColors;
+    for (var i = 0; i < cats.length; i++) {
+        if (!cc[cats[i]]) cc[cats[i]] = colors[i % colors.length];
+    }
+    renderCategoryColorPickers();
+}
+
+function setupUI() {
+    var select = document.getElementById("xAxisSelect");
+    select.innerHTML = "";
+    var keys = Object.keys(data.data[0]);
+    for (var i = 0; i < keys.length; i++) {
+        var opt = document.createElement("option");
+        opt.value = keys[i];
+        opt.text = keys[i];
+        if (keys[i] === data.xkey) opt.selected = true;
+        select.appendChild(opt);
+    }
+    var container = document.getElementById("seriesContainer");
+    container.innerHTML = "";
+    var avail = Object.keys(data.data[0]).filter(function(k) { return k !== data.xkey; });
+    for (var i = 0; i < avail.length; i++) {
+        var key = avail[i];
+        var div = document.createElement("div");
+        div.className = "checkbox-item";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = data.bars.indexOf(key) >= 0;
+        cb.onchange = (function(k) { return function() { toggle(k); }; })(key);
+        var label = document.createElement("label");
+        label.textContent = key;
+        div.appendChild(cb);
+        div.appendChild(label);
+        container.appendChild(div);
+    }
+    renderCategoryColorPickers();
+}
+
+function renderCategoryColorPickers() {
+    var container = document.getElementById("categoryColorsContainer");
+    container.innerHTML = "";
+    var cats = getCategories();
+    for (var i = 0; i < cats.length; i++) {
+        var cat = cats[i];
+        var div = document.createElement("div");
+        div.className = "checkbox-item";
+        var cp = document.createElement("input");
+        cp.type = "color";
+        cp.className = "color-picker";
+        cp.value = data.categoryColors[cat] || colors[i % colors.length];
+        cp.onchange = (function(c) { return function(evt) { data.categoryColors[c] = evt.target.value; drawChart(); }; })(cat);
+        var label = document.createElement("label");
+        label.textContent = cat;
+        div.appendChild(cp);
+        div.appendChild(label);
+        container.appendChild(div);
+    }
+}
+
+function toggle(key) {
+    var idx = data.bars.indexOf(key);
+    if (idx >= 0) data.bars.splice(idx, 1);
+    else data.bars.push(key);
+    drawChart();
+}
+
+function setChartType(t) {
+    data.chartType = t;
+    document.getElementById("chartTypeBar").classList.toggle("active", t === "bar");
+    document.getElementById("chartTypePie").classList.toggle("active", t === "pie");
+    document.getElementById("showGrid").parentElement.style.display = t === "bar" ? "flex" : "none";
+    drawChart();
+}
+
+function updateChart() {
+    document.getElementById("chartTitle").textContent = document.getElementById("titleInput").value;
+    data.xkey = document.getElementById("xAxisSelect").value;
+    updateCategoryColors();
+    drawChart();
+}
+
+function drawChart() {
+    if (data.chartType === "pie") drawPieChart();
+    else drawBarChart();
+}
+
+function drawBarChart() {
+    var canvas = document.getElementById("chartCanvas");
+    var ctx = canvas.getContext("2d");
+    var rows = data.data;
+    var xkey = data.xkey;
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    var margin = {t: 30, r: 30, b: 60, l: 60};
+    var w = canvas.width - margin.l - margin.r;
+    var h = canvas.height - margin.t - margin.b;
+
+    var maxval = 0;
+    for (var i = 0; i < rows.length; i++) {
+        for (var j = 0; j < data.bars.length; j++) {
+            var v = rows[i][data.bars[j]];
+            if (typeof v === "number" && v > maxval) maxval = v;
+        }
+    }
+    if (maxval === 0) maxval = 1;
+
+    var showgrid = document.getElementById("showGrid").checked;
+    if (showgrid) {
+        ctx.strokeStyle = "#ddd";
+        ctx.lineWidth = 1;
+        for (var i = 0; i <= 4; i++) {
+            var y = margin.t + (h / 4) * i;
+            ctx.beginPath();
+            ctx.moveTo(margin.l, y);
+            ctx.lineTo(canvas.width - margin.r, y);
+            ctx.stroke();
+        }
+    }
+
+    ctx.strokeStyle = "#333";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(margin.l, margin.t);
+    ctx.lineTo(margin.l, canvas.height - margin.b);
+    ctx.lineTo(canvas.width - margin.r, canvas.height - margin.b);
+    ctx.stroke();
+
+    ctx.fillStyle = "#666";
+    ctx.font = "12px Arial";
+    ctx.textAlign = "right";
+    for (var i = 0; i <= 4; i++) {
+        var val = Math.round((maxval / 4) * i);
+        var y = margin.t + (h / 4) * (4 - i);
+        ctx.fillText(val, margin.l - 10, y + 4);
+    }
+
+    var groupw = w / rows.length;
+    var barw = (groupw / data.bars.length) * 0.7;
+    var spacing = (groupw - barw * data.bars.length) / (data.bars.length + 1);
+
+    for (var i = 0; i < rows.length; i++) {
+        for (var j = 0; j < data.bars.length; j++) {
+            var barkey = data.bars[j];
+            var val = rows[i][barkey];
+            if (typeof val !== "number") val = 0;
+            var barh = (val / maxval) * h;
+            var x = margin.l + i * groupw + spacing + j * (barw + spacing);
+            var y = canvas.height - margin.b - barh;
+            var cat = String(rows[i][xkey] || "");
+            var fillColor = (data.bars.length === 1)
+                ? (data.categoryColors[cat] || colors[i % colors.length])
+                : (colors[j % colors.length]);
+            ctx.fillStyle = fillColor;
+            ctx.fillRect(x, y, barw, barh);
+        }
+    }
+
+    ctx.fillStyle = "#666";
+    ctx.font = "12px Arial";
+    ctx.textAlign = "center";
+    for (var i = 0; i < rows.length; i++) {
+        var x = margin.l + i * groupw + groupw / 2;
+        var y = canvas.height - margin.b + 15;
+        ctx.fillText(rows[i][xkey], x, y);
+    }
+
+    var showlegend = document.getElementById("showLegend").checked;
+    if (showlegend && data.bars.length > 0) {
+        var lx = canvas.width - 130;
+        var ly = margin.t + 10;
+        for (var i = 0; i < data.bars.length; i++) {
+            var barkey = data.bars[i];
+            var y = ly + i * 18;
+            ctx.fillStyle = colors[i % colors.length];
+            ctx.fillRect(lx, y - 8, 12, 12);
+            ctx.fillStyle = "#333";
+            ctx.textAlign = "left";
+            ctx.font = "12px Arial";
+            ctx.fillText(barkey, lx + 16, y);
+        }
+    }
+}
+
+function drawPieChart() {
+    var canvas = document.getElementById("chartCanvas");
+    var ctx = canvas.getContext("2d");
+    var rows = data.data;
+    var xkey = data.xkey;
+    var keys = rows.length ? Object.keys(rows[0]) : [];
+    var vals = data.bars.length > 0 ? data.bars[0] : keys.filter(function(k) { return k !== xkey; })[0] || "";
+    if (!vals && keys.length > 1) vals = keys[1];
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    var cx = canvas.width / 2;
+    var cy = canvas.height / 2 - 20;
+    var r = Math.min(cx, cy) - 40;
+    if (r < 50) r = 50;
+
+    var total = 0;
+    var items = [];
+    for (var i = 0; i < rows.length; i++) {
+        var lab = String(rows[i][xkey] || "");
+        var v = rows[i][vals];
+        var n = typeof v === "number" ? v : parseNum(v);
+        if (n == null || isNaN(n)) n = 0;
+        total += n;
+        items.push({ label: lab, value: n });
+    }
+    if (total <= 0) total = 1;
+
+    var startAng = -Math.PI / 2;
+    for (var j = 0; j < items.length; j++) {
+        var sweep = (items[j].value / total) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, startAng, startAng + sweep);
+        ctx.closePath();
+        ctx.fillStyle = data.categoryColors[items[j].label] || colors[j % colors.length];
+        ctx.fill();
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        startAng += sweep;
+    }
+
+    var showlegend = document.getElementById("showLegend").checked;
+    if (showlegend) {
+        var lx = 20;
+        var ly = canvas.height - 30;
+        for (var k = 0; k < items.length; k++) {
+            ctx.fillStyle = data.categoryColors[items[k].label] || colors[k % colors.length];
+            ctx.fillRect(lx, ly + k * 18 - 8, 12, 12);
+            ctx.fillStyle = "#333";
+            ctx.textAlign = "left";
+            ctx.font = "12px Arial";
+            ctx.fillText(items[k].label + " (" + items[k].value + ")", lx + 16, ly + k * 18);
+        }
+    }
+}
+
+function downloadChart() {
+    var canvas = document.getElementById("chartCanvas");
+    var title = document.getElementById("titleInput").value;
+    var fmt = document.querySelector("input[name='format']:checked").value;
+    var btn = document.getElementById("exportBtn");
+
+    btn.disabled = true;
+    btn.textContent = "Exporting...";
+
+    if (fmt === "png") {
+        var link = document.createElement("a");
+        link.href = canvas.toDataURL("image/png");
+        link.download = (title || "chart").replace(/\s+/g, "_") + ".png";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        btn.disabled = false;
+        btn.textContent = "Export / Download";
+    } else if (fmt === "pdf") {
+        html2canvas(canvas, {backgroundColor: "#ffffff", scale: 2}).then(function(newcanvas) {
+            var jspdflib = window.jspdf.jsPDF;
+            var imgdata = newcanvas.toDataURL("image/png");
+            var pdf = new jspdflib("landscape", "mm", "a4");
+            var pw = 280;
+            var ph = (newcanvas.height * pw) / newcanvas.width;
+            pdf.addImage(imgdata, "PNG", 10, 10, pw, ph);
+            pdf.save((title || "chart").replace(/\s+/g, "_") + ".pdf");
+            btn.disabled = false;
+            btn.textContent = "Export / Download";
+        });
+    }
+}
+
+initDropZone();
+showLanding();
+    </script>
+</body>
+</html>

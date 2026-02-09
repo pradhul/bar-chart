@@ -1,0 +1,5 @@
+# Netlify config for Chart Studio (static site)
+# Deploy: drag this folder to app.netlify.com/drop or connect a Git repo
+
+[build]
+  publish = "."
